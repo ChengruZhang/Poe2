@@ -370,14 +370,17 @@ function toEn(v){
  const s=String(v),x=s.trim();
  if(x==="。")return ".";if(!/[\u3400-\u9fff]/.test(x))return s;
  if(Object.hasOwn(enUI,x))return s.replace(x,()=>enUI[x]);
+ // A source like 渎灵·古加尔 has its own translation before the affix position.
+ if(x.includes(' · ')&&Object.hasOwn(enUI,x.split(' · ')[0]))
+  return s.replace(x,()=>x.split(' · ').map(toEn).join(' · '));
  let y=x.replace(/搜索本赛季同时满足已选 (\d+) 条亲和的珠宝，未选的档位不限。/,'Find jewels matching all selected affinities ($1) in this league. Other tiers are unrestricted.')
  .replace(/(\d+) 项匹配，点击选择亲和/,'Matches: $1 · Select an affinity')
  .replace(/还差 (\d+) 件，查哪里能补/,'Find gear · $1 needed').replace(/还差 (\d+) 件/,'$1 needed')
  .replace(/^查(.*)词缀$/,'Find $1 modifiers').replace(/(Greater|Moderate|Lesser) · (\d+) 件/,'$1 · $2 items')
- .replace(/(\S+) 条词缀 · (\d+) 种装备/,'$1 modifiers · $2 item types')
+ .replace(/(\S+) 条词缀 · (\d+) 种装备/,(_,n,k)=>n+' modifier'+(n==='1'?'':'s')+' · '+k+' item type'+(k==='1'?'':'s'))
  .replace(/再看 (\d+) 条/,'Show $1 more').replace(/已亮 (\d+) \/ (\d+) 档/,'$1 / $2 bonuses active')
  .replace(/(\d+) 件有待核词条，未计入这些词条/,'Items with excluded modifiers: $1')
- .replace(/待核 (\d+)/,'To review: $1').replace(/(\d+) 件装备/,'$1 items')
+ .replace(/待核 (\d+)/,'To review: $1').replace(/(\d+) 件装备/,(_,n)=>n+(n==='1'?' item':' items'))
  .replace(/已由 (.+?) 提供。/,' · Provided by $1. ').replace('下表已排除这些部位，武器请按实际搭配选择。','These slots are hidden. Check your weapon combination.')
  .replace(/苍白王谕_(.+)\.csv/,'Pale Sovereigns Demand_$1.csv').replace('词缀','Modifiers')
  .replace(/可出(.+)法术词的底材/,'Bases with $1 spell modifiers');
@@ -490,7 +493,8 @@ function show(){
 }
 $('more').onclick=()=>{limit+=60;show()};$('reset').onclick=()=>{reset();filter()};
 for(const id of ['slot','tag','pos','src','missing'])$(id).onchange=filter;
-$('word').oninput=()=>{let w=normal($('word').value.trim());if(w&&$('tag').value&&!w.includes(normal($('tag').value)))$('tag').value='';filter()};
+// A search narrows the selected tag, including partial and translated queries.
+$('word').oninput=filter;
 $('save').onclick=()=>{
  let data=[['装备','来源','位置','词条','条件或物品','亲和标签','编号','英文','来源链接'],...found.map(r=>[r[0],r[2],pos(r),r[4],r[1],r[5],r[6],r[7],source(r)])];
  if(english)data=[['Item','Source','Position','Modifier','Restriction or item','Tags','ID','Reference','Source URL'],...found.map(r=>[enUI[r[0]],toEn(r[2]),toEn(pos(r)),modEn(r),sourceLabel(r),r[5].split(' ').map(t=>enUI[t]).join(', '),r[6],r[2]==='暗金'?uniques[r[6]][5]:r[8],uiLink(source(r))])];
@@ -538,19 +542,22 @@ function route(input){
 }
 let generation=0;
 function note(s,url,title){
- $('note').innerHTML='<span class="warn">'+esc(s)+'</span>'+(url?'<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+esc(title)+'</a>':'')
+ // Translate each message independently, including after a language change.
+ $('note').innerHTML='<span class="warn">'+esc(s)+'</span>'+
+  (url?' <a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+esc(title)+'</a>':'')+
+  (state?' <span class="warn">当前仍显示上一套装备。</span>':'')
 }
 let pendingText=null;
 async function run(s){
  if(pendingText===s)return;pendingText=s;
- let serial=++generation,rt;$('note').textContent='正在读取装备…';let suffix=state?' 当前仍显示上一套装备。':'';
+ let serial=++generation,rt;$('note').textContent='正在读取装备…';
  try{
   rt=route(s);
-  if(rt.ninja){$('ninja').open=true;note('请从 Ninja 原页复制 PoB 导出码，再粘贴到这里。'+suffix,rt.ninja,'打开 Ninja 原页');return}
-  if(rt.raw){note('已识别分享链接。打开原码页，按 Ctrl+A 全选、Ctrl+C 复制，回这里粘贴即可。'+suffix,rt.raw,'打开原码页');return}
+  if(rt.ninja){$('ninja').open=true;note('请从 Ninja 原页复制 PoB 导出码，再粘贴到这里。',rt.ninja,'打开 Ninja 原页');return}
+  if(rt.raw){note('已识别分享链接。打开原码页，按 Ctrl+A 全选、Ctrl+C 复制，回这里粘贴即可。',rt.raw,'打开原码页');return}
   let code=rt.code;
   let x=await parseCode(code);if(serial!==generation)return;setData(x);$('targets').scrollIntoView({block:'start'})
- }catch(err){if(serial!==generation)return;note(err.message+suffix)}finally{if(pendingText===s)pendingText=null}
+ }catch(err){if(serial!==generation)return;note(err.message)}finally{if(pendingText===s)pendingText=null}
 }
 $('entry').addEventListener('paste',e=>{
  const text=e.clipboardData?.getData('text/plain')?.trim();
@@ -558,7 +565,16 @@ $('entry').addEventListener('paste',e=>{
  e.preventDefault();$('entry').value=text;$('entry').blur();run(text)
 });
 $('entry').addEventListener('input',()=>{generation++;pendingText=null;$('note').textContent=''});
-$('run').onclick=()=>run($('entry').value);$('entry').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();run(e.target.value)}};
+function checkEntry(){
+ const input=$('entry').value;
+ if(state&&!input.trim()){
+  $('targets').scrollIntoView({block:'start'});
+  return
+ }
+ return run(input)
+}
+$('run').onclick=checkEntry;
+$('entry').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();checkEntry()}};
 async function importFile(f){
  if(!f)return;
  if(f.size>6000000)return note('文件超过 6 MB，请选择单份 PoB 2 构筑。');
